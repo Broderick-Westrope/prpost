@@ -14,16 +14,31 @@ const (
 	StateClosed State = "CLOSED"
 )
 
-// Emoji is the Slack emoji name, without colons, that marks a PR in this state.
-func (s State) Emoji() string {
-	switch s {
+// Emojis are the Slack emoji names, without colons, that mark a PR's state.
+type Emojis struct {
+	Open   string `json:"open"`
+	Merged string `json:"merged"`
+	Closed string `json:"closed"`
+}
+
+// DefaultEmojis are built into every Slack workspace and follow GitHub's colours.
+var DefaultEmojis = Emojis{Open: "large_green_circle", Merged: "large_purple_circle", Closed: "red_circle"}
+
+// For returns the emoji for state, using the default for any name left empty.
+func (e Emojis) For(state State) string {
+	var name, fallback string
+	switch state {
 	case StateMerged:
-		return "merged"
+		name, fallback = e.Merged, DefaultEmojis.Merged
 	case StateClosed:
-		return "pr-closed"
+		name, fallback = e.Closed, DefaultEmojis.Closed
 	default:
-		return "new-pull-request"
+		name, fallback = e.Open, DefaultEmojis.Open
 	}
+	if name = strings.Trim(name, ": "); name != "" {
+		return name
+	}
+	return fallback
 }
 
 type Line struct {
@@ -32,19 +47,15 @@ type Line struct {
 	Summary string
 }
 
-func (l Line) String() string {
-	return strings.TrimSpace(fmt.Sprintf(":%s: <%s|PR> %s", l.State.Emoji(), l.URL, l.Summary))
-}
-
 // Text renders a single PR as one line. Several PRs get the heading on its
 // own line followed by one line per PR.
-func Text(heading string, lines []Line) string {
+func Text(heading string, lines []Line, emojis Emojis) string {
 	rendered := make([]string, 0, len(lines)+1)
 	if heading = strings.TrimSpace(heading); heading != "" {
 		rendered = append(rendered, heading)
 	}
 	for _, line := range lines {
-		rendered = append(rendered, line.String())
+		rendered = append(rendered, strings.TrimSpace(fmt.Sprintf(":%s: <%s|PR> %s", emojis.For(line.State), line.URL, line.Summary)))
 	}
 	return strings.Join(rendered, "\n")
 }

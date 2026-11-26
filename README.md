@@ -3,10 +3,10 @@
 Posts PRs to Slack the way Brodie does by hand, then keeps their emoji current:
 
 ```
-:new-pull-request: <https://github.com/o/r/pull/1|PR> why this PR matters
+:large_green_circle: <https://github.com/o/r/pull/1|PR> why this PR matters
 ```
 
-`prpost` posts, and `prpost sync` swaps `:new-pull-request:` for `:merged:` or `:pr-closed:`. Neither talks to Slack directly. Both POST JSON to a Zapier Catch Hook, and the Zap posts or edits through Brodie's own Slack connection. Using Zapier means no Slack app needs workspace approval.
+`prpost` posts, and `prpost sync` swaps the open emoji for the merged or closed one. Neither talks to Slack directly. Both POST JSON to a Zapier Catch Hook, and the Zap posts or edits through Brodie's own Slack connection. Using Zapier means no Slack app needs workspace approval.
 
 ## Use
 
@@ -20,10 +20,13 @@ prpost --dry-run            # print the hook payload instead of sending it
 
 The picker offers your favourite channels, a thread (paste a message permalink), or any channel ID. Each summary starts as the PR title.
 
-- **Favourites**: `~/.config/prpost/config.json`
+- **Config**: `~/.config/prpost/config.json`. `channels` are the picker's favourites. `emoji` is optional: any name left out falls back to `large_green_circle`, `large_purple_circle` and `red_circle`, which every workspace has.
 
   ```json
-  {"channels": [{"name": "my-team", "id": "C0123456789"}]}
+  {
+    "channels": [{"name": "my-team", "id": "C0123456789"}],
+    "emoji": {"open": "new-pull-request", "merged": "merged", "closed": "pr-closed"}
+  }
   ```
 
 - **Hook URL**: `PRPOST_HOOK_URL`, or the keychain: `security add-generic-password -s prpost -a hook -w <url>`. Anyone holding the URL can post as you, so keep it out of the config.

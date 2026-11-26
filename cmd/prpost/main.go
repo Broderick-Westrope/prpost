@@ -73,7 +73,7 @@ func runPost(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	text := post.Text(heading, lines)
+	text := post.Text(heading, lines, cfg.Emoji)
 
 	send := true
 	if err := huh.NewConfirm().
@@ -179,6 +179,10 @@ func askText(prs []gh.PR) (string, []post.Line, error) {
 }
 
 func runSync(ctx context.Context, cmd *cli.Command) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	client, err := hookClient(cmd.Bool("dry-run"))
 	if err != nil {
 		return err
@@ -205,7 +209,7 @@ func runSync(ctx context.Context, cmd *cli.Command) error {
 			if pr.State == post.StateOpen {
 				continue
 			}
-			update := zap.Update{PRURL: entry.URL, Emoji: pr.State.Emoji()}
+			update := zap.Update{PRURL: entry.URL, Emoji: cfg.Emoji.For(pr.State)}
 			if client == nil {
 				if err := printPayload(os.Stdout, "update", update); err != nil {
 					return err

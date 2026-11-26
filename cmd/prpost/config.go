@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/Broderick-Westrope/prpost/internal/post"
 )
 
 type channel struct {
@@ -15,7 +17,8 @@ type channel struct {
 }
 
 type config struct {
-	Channels []channel `json:"channels"`
+	Channels []channel   `json:"channels"`
+	Emoji    post.Emojis `json:"emoji"`
 }
 
 func configDir() string {

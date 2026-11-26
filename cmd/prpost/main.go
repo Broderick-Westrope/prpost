@@ -9,8 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,10 +21,8 @@ import (
 )
 
 const (
-	destThread   = "thread"
-	destOther    = "other"
-	recentDays   = 3
-	pickerHeight = 16
+	destThread = "thread"
+	destOther  = "other"
 )
 
 func main() {
@@ -124,131 +120,6 @@ func runPost(ctx context.Context, cmd *cli.Command) error {
 		})
 	}
 	return log.Save()
-}
-
-// choosePRs uses the PRs named on the command line, else the current
-// branch's PR, else asks which of the recent PRs to post.
-func choosePRs(ctx context.Context, cfg config, refs []string) ([]gh.PR, error) {
-	if len(refs) == 0 {
-		pr, viewErr := gh.View(ctx, "")
-		if viewErr == nil {
-			return []gh.PR{pr}, nil
-		}
-		prs, err := pickRecent(ctx, cfg)
-		if errors.Is(err, huh.ErrUserAborted) {
-			return nil, err
-		}
-		if err != nil {
-			return nil, errors.Join(viewErr, err)
-		}
-		return prs, nil
-	}
-	prs := make([]gh.PR, 0, len(refs))
-	for _, ref := range refs {
-		pr, err := gh.View(ctx, ref)
-		if err != nil {
-			return nil, err
-		}
-		prs = append(prs, pr)
-	}
-	return prs, nil
-}
-
-func pickRecent(ctx context.Context, cfg config) ([]gh.PR, error) {
-	accounts := cfg.Accounts
-	if len(accounts) == 0 {
-		accounts = []string{""}
-	}
-	mergedSince := time.Now().AddDate(0, 0, -recentDays)
-	var found []gh.PR
-	var searchErr error
-	seen := map[string]struct{}{}
-	for _, account := range accounts {
-		prs, err := gh.Recent(ctx, account, mergedSince)
-		if err != nil {
-			searchErr = errors.Join(searchErr, err)
-			continue
-		}
-		for _, pr := range prs {
-			if _, dup := seen[pr.URL]; !dup {
-				seen[pr.URL] = struct{}{}
-				found = append(found, pr)
-			}
-		}
-	}
-	if len(found) == 0 {
-		if searchErr != nil {
-			return nil, searchErr
-		}
-		return nil, fmt.Errorf("no open PRs or PRs merged in the last %d days; pass a PR URL", recentDays)
-	}
-	if searchErr != nil {
-		fmt.Fprintln(os.Stderr, "prpost: some accounts were skipped:", searchErr)
-	}
-
-	repo := currentRepo(ctx)
-	slices.SortStableFunc(found, func(a, b gh.PR) int {
-		if rank := boolRank(b.Repo == repo) - boolRank(a.Repo == repo); rank != 0 {
-			return rank
-		}
-		return b.UpdatedAt.Compare(a.UpdatedAt)
-	})
-
-	posted := map[string]struct{}{}
-	if log, err := post.OpenLog(logPath()); err == nil {
-		for _, entry := range log.Entries {
-			posted[entry.URL] = struct{}{}
-		}
-	}
-
-	options := make([]huh.Option[int], len(found))
-	for i, pr := range found {
-		label := fmt.Sprintf("%-40s %-6s %s", pr.Repo+"#"+path.Base(pr.URL), strings.ToLower(string(pr.State)), pr.Title)
-		if _, done := posted[pr.URL]; done {
-			label += "  (posted)"
-		}
-		options[i] = huh.NewOption(label, i)
-	}
-	var picked []int
-	err := huh.NewMultiSelect[int]().
-		Title("Which PRs?").
-		Description("Open, or merged in the last " + strconv.Itoa(recentDays) + " days. x to select, / to filter.").
-		Options(options...).
-		Height(pickerHeight).
-		Value(&picked).
-		Run()
-	if err != nil {
-		return nil, err
-	}
-	if len(picked) == 0 {
-		return nil, errors.New("no PRs picked")
-	}
-	prs := make([]gh.PR, len(picked))
-	for i, index := range picked {
-		prs[i] = found[index]
-	}
-	return prs, nil
-}
-
-func boolRank(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-// currentRepo is the owner/name of the current directory's origin, or "".
-func currentRepo(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "git", "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
-	}
-	remote := strings.TrimSuffix(strings.TrimSpace(string(out)), ".git")
-	parts := strings.FieldsFunc(remote, func(r rune) bool { return r == '/' || r == ':' })
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[len(parts)-2] + "/" + parts[len(parts)-1]
 }
 
 func askTarget(cfg config) (post.Target, error) {

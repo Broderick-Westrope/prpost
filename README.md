@@ -39,7 +39,7 @@ You need Go, the [gh CLI](https://cli.github.com) logged in, and a Zapier plan w
    security add-generic-password -s prpost -a hook -w '<webhook url>'
    ```
 
-4. **Post.** On a branch with a PR, run `prpost`. Anywhere else, it lists your recent PRs to pick from.
+4. **Post.** On a branch with a PR, run `prpost`. Anywhere else, it lists your open PRs to pick from, with the current repo's first. Press tab to also show ones that merged or closed in the last few days.
 
 5. **Keep the emoji current** with `prpost sync`, or have a launchd agent run it every 15 minutes with `prpost install`.
 

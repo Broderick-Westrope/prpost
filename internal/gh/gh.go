@@ -52,11 +52,11 @@ func View(ctx context.Context, ref string) (PR, error) {
 	return pr, nil
 }
 
-// Recent lists the account's open PRs and those merged since the given
-// time, most recently updated first, across every repo. An empty account
+// Recent lists the account's open PRs and those merged or closed since the
+// given time, most recently updated first, across every repo. An empty account
 // means whichever account gh picks for the current directory; otherwise it
 // is passed as GH_ACCOUNT, which Brodie's gh wrapper uses to choose a token.
-func Recent(ctx context.Context, account string, mergedSince time.Time) ([]PR, error) {
+func Recent(ctx context.Context, account string, endedSince time.Time) ([]PR, error) {
 	cmd := exec.CommandContext(ctx, "gh", "search", "prs", "--author", "@me", "--sort", "updated",
 		"--limit", "40", "--json", "url,title,state,repository,closedAt,updatedAt")
 	if account != "" {
@@ -84,7 +84,7 @@ func Recent(ctx context.Context, account string, mergedSince time.Time) ([]PR, e
 	prs := make([]PR, 0, len(results))
 	for _, result := range results {
 		state := post.State(strings.ToUpper(result.State))
-		if state == post.StateClosed || (state == post.StateMerged && result.ClosedAt.Before(mergedSince)) {
+		if state != post.StateOpen && result.ClosedAt.Before(endedSince) {
 			continue
 		}
 		prs = append(prs, PR{URL: result.URL, Title: result.Title, State: state, Repo: result.Repository.NameWithOwner, UpdatedAt: result.UpdatedAt})

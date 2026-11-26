@@ -19,6 +19,7 @@ type channel struct {
 type config struct {
 	Channels []channel   `json:"channels"`
 	Emoji    post.Emojis `json:"emoji"`
+	Accounts []string    `json:"accounts"`
 }
 
 func configDir() string {

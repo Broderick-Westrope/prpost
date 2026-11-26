@@ -295,16 +295,39 @@ func askTarget(cfg config) (post.Target, error) {
 	}
 }
 
+const (
+	styleOneGoal = "goal"
+	styleBatch   = "batch"
+)
+
+// askText asks for the post's wording. Several PRs are either one goal (a
+// heading, then each line names its repo) or a batch of unrelated changes
+// (each line describes its PR), posted together to send one notification.
 func askText(prs []gh.PR) (string, []post.Line, error) {
+	style := styleBatch
+	if len(prs) > 1 {
+		err := huh.NewSelect[string]().
+			Title("How do these PRs fit together?").
+			Options(
+				huh.NewOption("One goal: a heading, then each line names its repo", styleOneGoal),
+				huh.NewOption("A batch of unrelated changes: each line describes its PR", styleBatch),
+			).
+			Value(&style).
+			Run()
+		if err != nil {
+			return "", nil, err
+		}
+	}
+
 	var heading string
 	lines := make([]post.Line, len(prs))
 	fields := make([]huh.Field, 0, len(prs)+1)
-	if len(prs) > 1 {
+	if style == styleOneGoal {
 		fields = append(fields, huh.NewInput().Title("Heading").Description("What the PRs do together").Value(&heading))
 	}
 	for i, pr := range prs {
 		summary, description := pr.Title, pr.URL
-		if len(prs) > 1 && pr.Repo != "" {
+		if style == styleOneGoal && pr.Repo != "" {
 			summary, description = path.Base(pr.Repo), pr.Title+"\n"+pr.URL
 		}
 		lines[i] = post.Line{URL: pr.URL, State: pr.State, Summary: summary}

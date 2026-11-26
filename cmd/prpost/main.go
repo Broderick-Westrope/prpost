@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -245,6 +246,10 @@ func hookClient(dryRun bool) (*zap.Client, error) {
 }
 
 func printPayload(w io.Writer, action string, payload any) error {
-	_, err := fmt.Fprintf(w, "dry run, would send %s: %+v\n", action, payload)
+	data, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s payload: %w", action, err)
+	}
+	_, err = fmt.Fprintf(w, "dry run, would send %s:\n%s\n", action, data)
 	return err
 }

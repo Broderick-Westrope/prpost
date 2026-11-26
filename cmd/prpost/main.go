@@ -39,6 +39,21 @@ func main() {
 				Flags:  []cli.Flag{dryRun},
 				Action: runSync,
 			},
+			{
+				Name:  "install",
+				Usage: "run sync in the background with a launchd agent (macOS)",
+				Flags: []cli.Flag{&cli.DurationFlag{
+					Name:  "every",
+					Value: 15 * time.Minute,
+					Usage: "how often to sync",
+				}},
+				Action: runInstall,
+			},
+			{
+				Name:   "uninstall",
+				Usage:  "stop and remove the launchd agent",
+				Action: runUninstall,
+			},
 		},
 	}
 	if err := cmd.Run(context.Background(), os.Args); err != nil {
@@ -238,15 +253,22 @@ func hookClient(dryRun bool) (*zap.Client, error) {
 	if dryRun {
 		return nil, nil
 	}
-	url := os.Getenv("PRPOST_HOOK_URL")
-	if url == "" {
-		out, err := exec.Command("security", "find-generic-password", "-s", "prpost", "-a", "hook", "-w").Output()
-		if err != nil {
-			return nil, errors.New("no hook URL: set PRPOST_HOOK_URL or run `security add-generic-password -s prpost -a hook -w`")
-		}
-		url = strings.TrimSpace(string(out))
+	if url := os.Getenv("PRPOST_HOOK_URL"); url != "" {
+		return &zap.Client{URL: url}, nil
+	}
+	url, err := keychainHookURL()
+	if err != nil {
+		return nil, fmt.Errorf("%w; or set PRPOST_HOOK_URL", err)
 	}
 	return &zap.Client{URL: url}, nil
+}
+
+func keychainHookURL() (string, error) {
+	out, err := exec.Command("security", "find-generic-password", "-s", "prpost", "-a", "hook", "-w").Output()
+	if err != nil {
+		return "", errors.New("no hook URL in the keychain: run `security add-generic-password -s prpost -a hook -w <url>`")
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func printPayload(w io.Writer, action string, payload any) error {

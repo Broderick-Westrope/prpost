@@ -16,7 +16,11 @@ prpost                      # the current branch's PR
 prpost <url|number> ...     # several PRs: a heading line, then one line per PR
 prpost sync                 # update every logged PR that has merged or closed
 prpost --dry-run            # print the hook payload instead of sending it
+prpost install [--every 15m]  # run sync in the background (macOS launchd)
+prpost uninstall
 ```
+
+`install` writes a launchd agent to `~/Library/LaunchAgents/dev.broderick-westrope.prpost.sync.plist` and loads it. The agent runs `sync` at login and then every interval, and logs to `~/.local/state/prpost/sync.log`. It records the binary's path and your current `PATH` (so it finds `gh`), so run `install` again after moving the binary. The agent can't see `PRPOST_HOOK_URL`, so `install` requires the hook URL in the keychain.
 
 The picker offers your favourite channels, a thread (paste a message permalink), or any channel ID. Each summary starts as the PR title.
 

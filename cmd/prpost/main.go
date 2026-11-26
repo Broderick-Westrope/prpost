@@ -1,0 +1,250 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"charm.land/huh/v2"
+	"github.com/urfave/cli/v3"
+
+	"github.com/Broderick-Westrope/prpost/internal/gh"
+	"github.com/Broderick-Westrope/prpost/internal/post"
+	"github.com/Broderick-Westrope/prpost/internal/zap"
+)
+
+const (
+	destThread = "thread"
+	destOther  = "other"
+)
+
+func main() {
+	dryRun := &cli.BoolFlag{Name: "dry-run", Usage: "print what would be sent to the hook instead of sending it"}
+	cmd := &cli.Command{
+		Name:      "prpost",
+		Usage:     "post PRs to Slack and keep their emoji current",
+		ArgsUsage: "[PR url, number or branch]...",
+		Flags:     []cli.Flag{dryRun},
+		Action:    runPost,
+		Commands: []*cli.Command{
+			{
+				Name:   "sync",
+				Usage:  "swap the emoji on posted PRs that have merged or closed",
+				Flags:  []cli.Flag{dryRun},
+				Action: runSync,
+			},
+		},
+	}
+	if err := cmd.Run(context.Background(), os.Args); err != nil {
+		fmt.Fprintln(os.Stderr, "prpost:", err)
+		os.Exit(1)
+	}
+}
+
+func runPost(ctx context.Context, cmd *cli.Command) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	refs := cmd.Args().Slice()
+	if len(refs) == 0 {
+		refs = []string{""}
+	}
+	prs := make([]gh.PR, 0, len(refs))
+	for _, ref := range refs {
+		pr, err := gh.View(ctx, ref)
+		if err != nil {
+			return err
+		}
+		prs = append(prs, pr)
+	}
+
+	target, err := askTarget(cfg)
+	if err != nil {
+		return err
+	}
+	heading, lines, err := askText(prs)
+	if err != nil {
+		return err
+	}
+	text := post.Text(heading, lines)
+
+	send := true
+	if err := huh.NewConfirm().
+		Title("Send this?").
+		Description(text).
+		Value(&send).
+		Run(); err != nil {
+		return err
+	}
+	if !send {
+		return nil
+	}
+
+	client, err := hookClient(cmd.Bool("dry-run"))
+	if err != nil {
+		return err
+	}
+	if client == nil {
+		return printPayload(os.Stdout, "post", zap.Post{Channel: target.Channel, ThreadTS: target.ThreadTS, Text: text})
+	}
+	if err := client.Post(ctx, zap.Post{Channel: target.Channel, ThreadTS: target.ThreadTS, Text: text}); err != nil {
+		return err
+	}
+
+	log, err := post.OpenLog(logPath())
+	if err != nil {
+		return err
+	}
+	for _, line := range lines {
+		log.Add(post.Entry{
+			URL:      line.URL,
+			Channel:  target.Channel,
+			ThreadTS: target.ThreadTS,
+			State:    line.State,
+			PostedAt: time.Now(),
+		})
+	}
+	return log.Save()
+}
+
+func askTarget(cfg config) (post.Target, error) {
+	options := make([]huh.Option[string], 0, len(cfg.Channels)+2)
+	for _, channel := range cfg.Channels {
+		options = append(options, huh.NewOption("#"+channel.Name, channel.ID))
+	}
+	options = append(options,
+		huh.NewOption("Reply in a thread (paste a permalink)", destThread),
+		huh.NewOption("Another channel (paste its ID)", destOther),
+	)
+	var dest string
+	if err := huh.NewSelect[string]().Title("Where?").Options(options...).Value(&dest).Run(); err != nil {
+		return post.Target{}, err
+	}
+
+	switch dest {
+	case destThread:
+		var permalink string
+		err := huh.NewInput().
+			Title("Thread permalink").
+			Validate(func(s string) error { _, err := post.ParseThread(s); return err }).
+			Value(&permalink).
+			Run()
+		if err != nil {
+			return post.Target{}, err
+		}
+		return post.ParseThread(permalink)
+	case destOther:
+		var channel string
+		err := huh.NewInput().
+			Title("Channel ID").
+			Validate(func(s string) error {
+				if strings.TrimSpace(s) == "" {
+					return errors.New("required")
+				}
+				return nil
+			}).
+			Value(&channel).
+			Run()
+		return post.Target{Channel: strings.TrimSpace(channel)}, err
+	default:
+		return post.Target{Channel: dest}, nil
+	}
+}
+
+func askText(prs []gh.PR) (string, []post.Line, error) {
+	var heading string
+	lines := make([]post.Line, len(prs))
+	fields := make([]huh.Field, 0, len(prs)+1)
+	if len(prs) > 1 {
+		fields = append(fields, huh.NewInput().Title("Heading").Description("What the PRs do together").Value(&heading))
+	}
+	for i, pr := range prs {
+		lines[i] = post.Line{URL: pr.URL, State: pr.State, Summary: pr.Title}
+		fields = append(fields, huh.NewInput().
+			Title("Summary").
+			Description(pr.URL).
+			Value(&lines[i].Summary))
+	}
+	if err := huh.NewForm(huh.NewGroup(fields...)).Run(); err != nil {
+		return "", nil, err
+	}
+	return heading, lines, nil
+}
+
+func runSync(ctx context.Context, cmd *cli.Command) error {
+	client, err := hookClient(cmd.Bool("dry-run"))
+	if err != nil {
+		return err
+	}
+	log, err := post.OpenLog(logPath())
+	if err != nil {
+		return err
+	}
+
+	changed := map[string]post.State{}
+	var syncErr error
+	for i := range log.Entries {
+		entry := &log.Entries[i]
+		if entry.State != post.StateOpen {
+			continue
+		}
+		state, seen := changed[entry.URL]
+		if !seen {
+			pr, err := gh.View(ctx, entry.URL)
+			if err != nil {
+				syncErr = errors.Join(syncErr, err)
+				continue
+			}
+			if pr.State == post.StateOpen {
+				continue
+			}
+			update := zap.Update{PRURL: entry.URL, Emoji: pr.State.Emoji()}
+			if client == nil {
+				if err := printPayload(os.Stdout, "update", update); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := client.Update(ctx, update); err != nil {
+				syncErr = errors.Join(syncErr, err)
+				continue
+			}
+			fmt.Printf("%s %s\n", strings.ToLower(string(pr.State)), entry.URL)
+			state = pr.State
+			changed[entry.URL] = state
+		}
+		entry.State = state
+	}
+	if err := log.Save(); err != nil {
+		return errors.Join(syncErr, err)
+	}
+	return syncErr
+}
+
+// hookClient returns nil on a dry run. The hook URL lets anyone post as
+// Brodie, so it comes from the environment or the keychain, never the config.
+func hookClient(dryRun bool) (*zap.Client, error) {
+	if dryRun {
+		return nil, nil
+	}
+	url := os.Getenv("PRPOST_HOOK_URL")
+	if url == "" {
+		out, err := exec.Command("security", "find-generic-password", "-s", "prpost", "-a", "hook", "-w").Output()
+		if err != nil {
+			return nil, errors.New("no hook URL: set PRPOST_HOOK_URL or run `security add-generic-password -s prpost -a hook -w`")
+		}
+		url = strings.TrimSpace(string(out))
+	}
+	return &zap.Client{URL: url}, nil
+}
+
+func printPayload(w io.Writer, action string, payload any) error {
+	_, err := fmt.Fprintf(w, "dry run, would send %s: %+v\n", action, payload)
+	return err
+}

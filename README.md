@@ -1,0 +1,42 @@
+# prpost
+
+Posts PRs to Slack the way Brodie does by hand, then keeps their emoji current:
+
+```
+:new-pull-request: <https://github.com/o/r/pull/1|PR> why this PR matters
+```
+
+`prpost` posts, and `prpost sync` swaps `:new-pull-request:` for `:merged:` or `:pr-closed:`. Neither talks to Slack directly. Both POST JSON to a Zapier Catch Hook, and the Zap posts or edits through Brodie's own Slack connection. Using Zapier means no Slack app needs workspace approval.
+
+## Use
+
+```sh
+go install ./cmd/prpost
+prpost                      # the current branch's PR
+prpost <url|number> ...     # several PRs: a heading line, then one line per PR
+prpost sync                 # update every logged PR that has merged or closed
+prpost --dry-run            # print the hook payload instead of sending it
+```
+
+The picker offers your favourite channels, a thread (paste a message permalink), or any channel ID. Each summary starts as the PR title.
+
+- **Favourites**: `~/.config/prpost/config.json`
+
+  ```json
+  {"channels": [{"name": "my-team", "id": "C0123456789"}]}
+  ```
+
+- **Hook URL**: `PRPOST_HOOK_URL`, or the keychain: `security add-generic-password -s prpost -a hook -w <url>`. Anyone holding the URL can post as you, so keep it out of the config.
+- **Log of posted PRs**: `~/.local/state/prpost/log.json`. `sync` reads it.
+
+## The Zap
+
+One Catch Hook, then a Paths step on `action`:
+
+- **`post`** `{channel, thread_ts, text}`: Slack **Send Channel Message**. Set the Thread TS to `thread_ts`, and post as the user, not the bot.
+- **`update`** `{pr_url, emoji}`:
+  1. Slack **Find Message**, query `<pr_url> from:me`.
+  2. **Code by Zapier** with `zapier/update-emoji.js`, inputs `text` (the found message), `pr_url` and `emoji`.
+  3. Slack **Edit Message** with the found message's channel and ts, and the code step's `text`.
+
+The hook answers before the Zap runs, so prpost never learns a message's ts. That's why `update` searches for the message instead. Untested so far: whether Slack search matches a URL that sits inside `<url|PR>` link markup. If it doesn't, query the `owner/repo/pull/N` part instead.

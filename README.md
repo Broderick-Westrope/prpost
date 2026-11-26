@@ -13,7 +13,7 @@ Posts PRs to Slack the way Brodie does by hand, then keeps their emoji current:
 ```sh
 go install ./cmd/prpost
 prpost                      # the current branch's PR, else pick from your recent PRs
-prpost <url|number> ...     # several PRs: a heading line, then one line per PR
+prpost <url|number> ...     # several PRs: a heading line, then one line per PR, labelled with its repo
 prpost sync                 # update every logged PR that has merged or closed
 prpost --dry-run            # print the hook payload instead of sending it
 prpost install [--every 15m]  # run sync in the background (macOS launchd)

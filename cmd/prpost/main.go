@@ -303,10 +303,14 @@ func askText(prs []gh.PR) (string, []post.Line, error) {
 		fields = append(fields, huh.NewInput().Title("Heading").Description("What the PRs do together").Value(&heading))
 	}
 	for i, pr := range prs {
-		lines[i] = post.Line{URL: pr.URL, State: pr.State, Summary: pr.Title}
+		summary, description := pr.Title, pr.URL
+		if len(prs) > 1 && pr.Repo != "" {
+			summary, description = path.Base(pr.Repo), pr.Title+"\n"+pr.URL
+		}
+		lines[i] = post.Line{URL: pr.URL, State: pr.State, Summary: summary}
 		fields = append(fields, huh.NewInput().
 			Title("Summary").
-			Description(pr.URL).
+			Description(description).
 			Value(&lines[i].Summary))
 	}
 	if err := huh.NewForm(huh.NewGroup(fields...)).Run(); err != nil {
